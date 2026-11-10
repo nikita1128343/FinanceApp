@@ -4,12 +4,19 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { PieChart, BarChart } from 'react-native-chart-kit';
+import * as Sharing from 'expo-sharing';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
   fetchTransactions, fetchCategories, getBudget, setBudget, Transaction, Category,
 } from '../api/finance';
 import { computeHealth } from '../utils/analytics';
+
+// Legacy API expo-file-system (SDK 58 пометил старый API deprecated)
+const FileSystem = require('expo-file-system/legacy');
+const cacheDirectory = FileSystem.cacheDirectory as string;
+const writeAsStringAsync = FileSystem.writeAsStringAsync;
+const EncodingType = FileSystem.EncodingType;
 
 const SW = Dimensions.get('window').width;
 const PIE_COLORS = ['#4CAF50', '#F44336', '#FFB74D', '#64B5F6', '#9575CD', '#4DB6AC', '#F06292', '#AED581', '#FF8A65', '#90A4AE'];
@@ -37,6 +44,7 @@ export const ReportsScreen = () => {
   const [monthOffset, setMonthOffset] = useState(0);
   const [editId, setEditId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
+  const [exporting, setExporting] = useState(false);
 
   const now = new Date();
   const viewDate = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
@@ -57,7 +65,7 @@ export const ReportsScreen = () => {
       );
       setBudgets(Object.fromEntries(entries));
     } catch {
-      // ошибка сети — покажем пустой отчёт
+      // ошибка сети
     } finally {
       setLoading(false);
     }
@@ -65,7 +73,6 @@ export const ReportsScreen = () => {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  // --- Аналитика (Этап 16) ---
   const trOf = (key: number) => transactions.filter((t) => monthKey(new Date(t.date)) === key);
   const monthTr = trOf(viewKey);
   const prevDate = new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1);
@@ -87,7 +94,6 @@ export const ReportsScreen = () => {
   const reserve = totalLimits > 0 ? totalLimits - expenseTotal : incomeTotal - expenseTotal;
   const safeToday = isCurrentMonth && daysRemaining > 0 ? Math.max(0, reserve / daysRemaining) : 0;
 
-  // Последние 6 месяцев для столбчатой диаграммы
   const barLabels: string[] = [];
   const barData: number[] = [];
   for (let i = 5; i >= 0; i--) {
@@ -96,7 +102,6 @@ export const ReportsScreen = () => {
     barData.push(Math.round(sumBy(trOf(monthKey(d)), 'expense')));
   }
 
-  // --- Категории и бюджеты ---
   const sums: CatSum[] = categories
     .map((c) => ({
       categoryId: c._id,
@@ -112,11 +117,40 @@ export const ReportsScreen = () => {
   const expenses = sums.filter((s) => s.type === 'expense').sort((a, b) => b.total - a.total);
   const incomes = sums.filter((s) => s.type === 'income').sort((a, b) => b.total - a.total);
 
-  // --- Индекс финансового здоровья (Этап 17) ---
   const categoryTotals: Record<string, number> = {};
   expenses.forEach((s) => { categoryTotals[s.categoryId] = s.total; });
   const health = computeHealth(monthTr, transactions, incomeTotal, expenseTotal, budgets, categoryTotals);
   const healthColor = health.score >= 70 ? theme.income : health.score >= 40 ? '#FFB74D' : theme.expense;
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const header = 'Дата;Тип;Категория;Счёт;Сумма;Примечание\n';
+      const rows = monthTr
+        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+        .map((t) => {
+          const cat = typeof t.categoryId === 'object' ? t.categoryId.name : '—';
+          const acc = typeof t.accountId === 'object' ? t.accountId.name : '—';
+          const date = new Date(t.date).toLocaleDateString('ru-RU');
+          const type = t.type === 'income' ? 'Доход' : 'Расход';
+          const note = (t.note || '').replace(/;/g, ',');
+          return `${date};${type};${cat};${acc};${t.amount};${note}`;
+        })
+        .join('\n');
+      const csv = '\uFEFF' + header + rows;
+      const fileUri = cacheDirectory + `report_${viewDate.getFullYear()}_${viewDate.getMonth() + 1}.csv`;
+      await writeAsStringAsync(fileUri, csv, { encoding: EncodingType.UTF8 });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(fileUri, { mimeType: 'text/csv', dialogTitle: 'Отчёт за месяц' });
+      } else {
+        Alert.alert('Готово', `Файл сохранён: ${fileUri}`);
+      }
+    } catch (e: any) {
+      Alert.alert('Ошибка экспорта', e.message);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const pieData = expenses.filter((s) => s.total > 0).map((s, i) => ({
     name: s.name,
@@ -302,6 +336,16 @@ export const ReportsScreen = () => {
         </View>
       ))}
 
+      <TouchableOpacity
+        style={[styles.addBtn, { backgroundColor: theme.income, marginTop: 16 }]}
+        onPress={exportCsv}
+        disabled={exporting || monthTr.length === 0}
+      >
+        <Text style={styles.addBtnText}>
+          {exporting ? 'Формирование...' : `📄 Экспорт отчёта за ${monthLabel} (CSV)`}
+        </Text>
+      </TouchableOpacity>
+
       <Text style={styles.hint}>Нажми на категорию расходов, чтобы задать или изменить лимит на месяц (ВИ №3).</Text>
     </ScrollView>
   );
@@ -345,5 +389,7 @@ const getStyles = (theme: any) => StyleSheet.create({
   editInput: { flex: 1, borderWidth: 1, borderColor: theme.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, color: theme.text, backgroundColor: theme.card },
   editBtn: { marginLeft: 8, backgroundColor: theme.accent, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10 },
   editBtnText: { color: '#FFFFFF', fontWeight: '700' },
+  addBtn: { backgroundColor: theme.accent, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
+  addBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   hint: { color: theme.subtext, fontSize: 13, marginTop: 16 },
 });
