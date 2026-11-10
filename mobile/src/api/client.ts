@@ -1,6 +1,6 @@
 // Адрес сервера в локальной сети. Если телефон перестанет видеть сервер —
 // проверь новый IPv4 командой ipconfig и обнови эту строку.
-export const API_URL = 'http://192.168.0.13:5000';
+export const API_URL = 'http://192.168.0.11:5000';
 
 export class ApiError extends Error {
   status: number;

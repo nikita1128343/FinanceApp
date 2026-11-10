@@ -1,9 +1,10 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { fetchTransactions, deleteTransaction, Transaction } from '../api/finance';
+import { detectAnomalies } from '../utils/analytics';
 
 export const HistoryScreen = ({ navigation }: any) => {
   const { token } = useAuth();
@@ -21,6 +22,9 @@ export const HistoryScreen = ({ navigation }: any) => {
   }, [token]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  // Статистический детектор аномалий (Этап 17)
+  const anomalies = useMemo(() => detectAnomalies(transactions), [transactions]);
 
   const remove = (t: Transaction) => {
     Alert.alert('Удаление операции', 'Операция будет удалена, баланс счёта пересчитается.', [
@@ -59,6 +63,9 @@ export const HistoryScreen = ({ navigation }: any) => {
           <View style={styles.rowInfo}>
             <Text style={styles.rowTitle}>{catName(item)}</Text>
             <Text style={styles.rowSub}>{accName(item)} · {dateStr(item)}</Text>
+            {anomalies.has(item._id) && (
+              <Text style={styles.anomalyText}>⚠️ необычная сумма для этой категории</Text>
+            )}
           </View>
           <Text style={[styles.rowAmount, { color: item.type === 'income' ? theme.income : theme.expense }]}>
             {item.type === 'income' ? '+' : '−'}{item.amount}
@@ -88,6 +95,7 @@ const getStyles = (theme: any) => StyleSheet.create({
   rowInfo: { flex: 1 },
   rowTitle: { color: theme.text, fontSize: 16, fontWeight: '600' },
   rowSub: { color: theme.subtext, fontSize: 13, marginTop: 2 },
+  anomalyText: { color: '#FFB74D', fontSize: 12, marginTop: 2, fontWeight: '600' },
   rowAmount: { fontSize: 16, fontWeight: '700', marginRight: 12 },
   delBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: theme.card, alignItems: 'center', justifyContent: 'center' },
   delText: { color: theme.expense, fontSize: 14, fontWeight: '700' },

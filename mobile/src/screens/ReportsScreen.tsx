@@ -1,13 +1,18 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Alert,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Alert, Dimensions,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { PieChart, BarChart } from 'react-native-chart-kit';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
   fetchTransactions, fetchCategories, getBudget, setBudget, Transaction, Category,
 } from '../api/finance';
+import { computeHealth } from '../utils/analytics';
+
+const SW = Dimensions.get('window').width;
+const PIE_COLORS = ['#4CAF50', '#F44336', '#FFB74D', '#64B5F6', '#9575CD', '#4DB6AC', '#F06292', '#AED581', '#FF8A65', '#90A4AE'];
 
 interface CatSum {
   categoryId: string;
@@ -16,6 +21,10 @@ interface CatSum {
   total: number;
   limit: number;
 }
+
+const monthKey = (d: Date) => d.getFullYear() * 12 + d.getMonth();
+const sumBy = (list: Transaction[], type: 'income' | 'expense') =>
+  list.filter((t) => t.type === type).reduce((s, t) => s + t.amount, 0);
 
 export const ReportsScreen = () => {
   const { token } = useAuth();
@@ -31,6 +40,8 @@ export const ReportsScreen = () => {
 
   const now = new Date();
   const viewDate = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  const viewKey = monthKey(viewDate);
+  const isCurrentMonth = viewKey === monthKey(now);
 
   const load = useCallback(async () => {
     try {
@@ -54,14 +65,38 @@ export const ReportsScreen = () => {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const monthTr = transactions.filter((t) => {
-    const d = new Date(t.date);
-    return d.getFullYear() === viewDate.getFullYear() && d.getMonth() === viewDate.getMonth();
-  });
+  // --- Аналитика (Этап 16) ---
+  const trOf = (key: number) => transactions.filter((t) => monthKey(new Date(t.date)) === key);
+  const monthTr = trOf(viewKey);
+  const prevDate = new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1);
+  const prevExpenseTotal = sumBy(trOf(monthKey(prevDate)), 'expense');
 
-  const incomeTotal = monthTr.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const expenseTotal = monthTr.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+  const incomeTotal = sumBy(monthTr, 'income');
+  const expenseTotal = sumBy(monthTr, 'expense');
+  const expenseCount = monthTr.filter((t) => t.type === 'expense').length;
 
+  const daysInMonth = new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 0).getDate();
+  const daysPassed = isCurrentMonth ? now.getDate() : daysInMonth;
+  const avgCheck = expenseCount > 0 ? expenseTotal / expenseCount : 0;
+  const perDay = daysPassed > 0 ? expenseTotal / daysPassed : 0;
+  const delta = prevExpenseTotal > 0 ? ((expenseTotal - prevExpenseTotal) / prevExpenseTotal) * 100 : null;
+  const forecast = isCurrentMonth ? perDay * daysInMonth : expenseTotal;
+
+  const totalLimits = Object.values(budgets).reduce((s, v) => s + v, 0);
+  const daysRemaining = daysInMonth - daysPassed + 1;
+  const reserve = totalLimits > 0 ? totalLimits - expenseTotal : incomeTotal - expenseTotal;
+  const safeToday = isCurrentMonth && daysRemaining > 0 ? Math.max(0, reserve / daysRemaining) : 0;
+
+  // Последние 6 месяцев для столбчатой диаграммы
+  const barLabels: string[] = [];
+  const barData: number[] = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    barLabels.push(d.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', ''));
+    barData.push(Math.round(sumBy(trOf(monthKey(d)), 'expense')));
+  }
+
+  // --- Категории и бюджеты ---
   const sums: CatSum[] = categories
     .map((c) => ({
       categoryId: c._id,
@@ -76,6 +111,27 @@ export const ReportsScreen = () => {
 
   const expenses = sums.filter((s) => s.type === 'expense').sort((a, b) => b.total - a.total);
   const incomes = sums.filter((s) => s.type === 'income').sort((a, b) => b.total - a.total);
+
+  // --- Индекс финансового здоровья (Этап 17) ---
+  const categoryTotals: Record<string, number> = {};
+  expenses.forEach((s) => { categoryTotals[s.categoryId] = s.total; });
+  const health = computeHealth(monthTr, transactions, incomeTotal, expenseTotal, budgets, categoryTotals);
+  const healthColor = health.score >= 70 ? theme.income : health.score >= 40 ? '#FFB74D' : theme.expense;
+
+  const pieData = expenses.filter((s) => s.total > 0).map((s, i) => ({
+    name: s.name,
+    population: s.total,
+    color: PIE_COLORS[i % PIE_COLORS.length],
+    legendFontColor: theme.text,
+    legendFontSize: 12,
+  }));
+
+  const chartConfig = {
+    color: (opacity = 1) => theme.accent,
+    labelColor: (opacity = 1) => theme.text,
+    strokeWidth: 2,
+    propsForBackgroundLines: { stroke: theme.border },
+  };
 
   const saveLimit = async (categoryId: string) => {
     const value = Number(editValue);
@@ -111,6 +167,14 @@ export const ReportsScreen = () => {
         </TouchableOpacity>
       </View>
 
+      <View style={styles.healthCard}>
+        <Text style={styles.healthTitle}>Индекс финансового здоровья</Text>
+        <Text style={[styles.healthScore, { color: healthColor }]}>{health.score}/100</Text>
+        {health.tips.map((tip, i) => (
+          <Text key={i} style={styles.healthTip}>• {tip}</Text>
+        ))}
+      </View>
+
       <View style={styles.summaryRow}>
         <View style={[styles.summaryCard, { backgroundColor: theme.income }]}>
           <Text style={styles.summaryLabel}>Доходы</Text>
@@ -124,6 +188,64 @@ export const ReportsScreen = () => {
       <View style={styles.diffCard}>
         <Text style={styles.diffText}>Итог за месяц: {(incomeTotal - expenseTotal).toFixed(2)} ₽</Text>
       </View>
+
+      {isCurrentMonth && (
+        <View style={styles.safeCard}>
+          <Text style={styles.safeText}>
+            💡 Сегодня безопасно потратить: {safeToday.toFixed(0)} ₽
+          </Text>
+        </View>
+      )}
+
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>Средний чек</Text>
+          <Text style={styles.kpiValue}>{avgCheck.toFixed(0)} ₽</Text>
+        </View>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>Расходов в день</Text>
+          <Text style={styles.kpiValue}>{perDay.toFixed(0)} ₽</Text>
+        </View>
+      </View>
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>К прошлому месяцу</Text>
+          <Text style={[styles.kpiValue, { color: delta === null ? theme.subtext : delta > 0 ? theme.expense : theme.income }]}>
+            {delta === null ? '—' : `${delta > 0 ? '+' : ''}${delta.toFixed(0)}%`}
+          </Text>
+        </View>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>{isCurrentMonth ? 'Прогноз до конца месяца' : 'Итого за месяц'}</Text>
+          <Text style={styles.kpiValue}>{forecast.toFixed(0)} ₽</Text>
+        </View>
+      </View>
+
+      {pieData.length > 0 && (
+        <>
+          <Text style={styles.section}>Структура расходов</Text>
+          <PieChart
+            data={pieData}
+            width={SW - 40}
+            height={200}
+            chartConfig={chartConfig}
+            accessor="population"
+            backgroundColor="transparent"
+            paddingLeft="16"
+          />
+        </>
+      )}
+
+      <Text style={styles.section}>Расходы за 6 месяцев</Text>
+      <BarChart
+        data={{ labels: barLabels, datasets: [{ data: barData }] }}
+        width={SW - 44}
+        height={200}
+        chartConfig={chartConfig}
+        fromZero
+        yAxisLabel=""
+        yAxisSuffix=""
+        style={styles.chart}
+      />
 
       <Text style={styles.section}>Расходы по категориям</Text>
       {expenses.length === 0 && <Text style={styles.empty}>Нет расходов за этот месяц</Text>}
@@ -193,13 +315,24 @@ const getStyles = (theme: any) => StyleSheet.create({
   monthBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: theme.card, alignItems: 'center', justifyContent: 'center' },
   monthBtnText: { color: theme.text, fontSize: 22, fontWeight: '700' },
   monthLabel: { color: theme.text, fontSize: 17, fontWeight: '700', textTransform: 'capitalize' },
+  healthCard: { backgroundColor: theme.card, borderRadius: 14, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: theme.border },
+  healthTitle: { color: theme.text, fontSize: 15, fontWeight: '700' },
+  healthScore: { fontSize: 30, fontWeight: '800', marginTop: 4, marginBottom: 6 },
+  healthTip: { color: theme.subtext, fontSize: 13, marginTop: 3 },
   summaryRow: { flexDirection: 'row', marginBottom: 10 },
   summaryCard: { flex: 1, borderRadius: 14, padding: 14, marginHorizontal: 4 },
   summaryLabel: { color: '#FFFFFF', opacity: 0.85, fontSize: 13 },
   summaryValue: { color: '#FFFFFF', fontSize: 20, fontWeight: '800', marginTop: 2 },
-  diffCard: { backgroundColor: theme.card, borderRadius: 12, padding: 12, marginBottom: 20, borderWidth: 1, borderColor: theme.border },
+  diffCard: { backgroundColor: theme.card, borderRadius: 12, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: theme.border },
   diffText: { color: theme.text, fontSize: 15, fontWeight: '600', textAlign: 'center' },
-  section: { color: theme.text, fontSize: 17, fontWeight: '700', marginTop: 8, marginBottom: 8 },
+  safeCard: { backgroundColor: theme.accent, borderRadius: 12, padding: 12, marginBottom: 12 },
+  safeText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  kpiRow: { flexDirection: 'row', marginBottom: 10 },
+  kpiCard: { flex: 1, backgroundColor: theme.card, borderRadius: 12, padding: 12, marginHorizontal: 4, borderWidth: 1, borderColor: theme.border },
+  kpiLabel: { color: theme.subtext, fontSize: 12 },
+  kpiValue: { color: theme.text, fontSize: 18, fontWeight: '800', marginTop: 4 },
+  section: { color: theme.text, fontSize: 17, fontWeight: '700', marginTop: 12, marginBottom: 8 },
+  chart: { borderRadius: 16, marginVertical: 4 },
   empty: { color: theme.subtext, marginBottom: 8 },
   catBlock: { marginBottom: 14 },
   catRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 },

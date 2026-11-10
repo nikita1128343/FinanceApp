@@ -5,7 +5,7 @@ import { useTheme } from '../context/ThemeContext';
 import { verifyPin } from '../api/finance';
 
 export const PinLockScreen = ({ onUnlocked }: { onUnlocked: () => void }) => {
-  const { token, user } = useAuth();
+  const { token, user, logout } = useAuth();
   const { theme } = useTheme();
   const styles = getStyles(theme);
   const [pin, setPin] = useState('');
@@ -44,6 +44,9 @@ export const PinLockScreen = ({ onUnlocked }: { onUnlocked: () => void }) => {
       <TouchableOpacity style={styles.button} onPress={submit} disabled={loading}>
         <Text style={styles.buttonText}>Открыть приложение</Text>
       </TouchableOpacity>
+      <TouchableOpacity style={styles.logoutLink} onPress={logout}>
+        <Text style={styles.logoutText}>Выйти из аккаунта</Text>
+      </TouchableOpacity>
     </View>
   );
 };
@@ -58,4 +61,6 @@ const getStyles = (theme: any) => StyleSheet.create({
   },
   button: { backgroundColor: theme.accent, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  logoutLink: { marginTop: 24, alignItems: 'center' },
+  logoutText: { color: theme.subtext, fontSize: 14, textDecorationLine: 'underline' },
 });
