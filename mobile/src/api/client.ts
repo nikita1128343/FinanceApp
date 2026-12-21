@@ -1,6 +1,9 @@
-// Адрес сервера в локальной сети. Если телефон перестанет видеть сервер —
-// проверь новый IPv4 командой ipconfig и обнови эту строку.
-export const API_URL = 'http://192.168.0.11:5000';
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
+// В режиме разработки API и Expo запускаются на одном компьютере.
+const host = Platform.OS === 'web' ? window.location.hostname : Constants.expoConfig?.hostUri?.split(':')[0];
+export const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://' + (host || '192.168.0.11') + ':5000';
 
 export class ApiError extends Error {
   status: number;

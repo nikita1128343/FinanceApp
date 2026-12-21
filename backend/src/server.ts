@@ -6,6 +6,7 @@ import authRoutes from './routes/authRoutes.js';
 import accountRoutes from './routes/accountRoutes.js';
 import categoryRoutes from './routes/categoryRoutes.js';
 import transactionRoutes from './routes/transactionRoutes.js';
+import receiptRoutes from './routes/receiptRoutes.js';
 
 dotenv.config();
 
@@ -27,6 +28,7 @@ app.use('/', authRoutes);
 app.use('/accounts', accountRoutes);
 app.use('/categories', categoryRoutes);
 app.use('/transactions', transactionRoutes);
+app.use('/receipts', receiptRoutes);
 
 // Запуск
 const PORT = process.env.PORT || 5000;

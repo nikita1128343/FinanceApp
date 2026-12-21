@@ -47,7 +47,7 @@ export const fetchTransactions = (token: string) =>
 
 export const createTransaction = (
   token: string,
-  body: { accountId: string; categoryId: string; type: 'income' | 'expense'; amount: number; note?: string }
+  body: { accountId: string; categoryId: string; type: 'income' | 'expense'; amount: number; note?: string; date?: string }
 ) => apiRequest<Transaction>('/transactions', { method: 'POST', body, token });
 
 export const deleteTransaction = (token: string, id: string) =>

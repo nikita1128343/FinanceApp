@@ -23,7 +23,15 @@
     },
     "plugins": [
       "expo-status-bar",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Камера нужна, чтобы сфотографировать чек.",
+          "photosPermission": "Выберите фотографию чека для распознавания.",
+          "microphonePermission": false
+        }
+      ]
     ]
   }
 }

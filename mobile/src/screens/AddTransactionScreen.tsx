@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import {
-  View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator,
+  View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, ActivityIndicator,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { ReceiptScanner } from '../components/ReceiptScanner';
+import type { Receipt } from '../api/receipts';
 import {
   fetchAccounts, fetchCategories, createTransaction, createCategory, Account, Category,
 } from '../api/finance';
@@ -22,6 +24,10 @@ export const AddTransactionScreen = ({ navigation }: any) => {
   const [newCatName, setNewCatName] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [date, setDate] = useState('');
+  const [error, setError] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -38,6 +44,17 @@ export const AddTransactionScreen = ({ navigation }: any) => {
 
   const visibleCategories = categories.filter((c) => c.type === type);
 
+  const fillReceipt = (result: Receipt) => {
+    const match = visibleCategories.find(c => c.name.trim().toLowerCase() === result.category?.toLowerCase());
+    setError('');
+    setReceipt(result);
+    setAmount(result.amount?.toFixed(2).replace('.', ',') ?? '');
+    setDate(result.date?.split('-').reverse().join('.') ?? '');
+    setNote([result.store, ...result.items].filter(Boolean).join(', '));
+    setCategoryId(match?._id ?? '');
+    setNewCatName(match ? '' : result.category ?? '');
+  };
+
   const addCategory = async () => {
     if (!newCatName.trim()) return;
     try {
@@ -45,27 +62,49 @@ export const AddTransactionScreen = ({ navigation }: any) => {
       setCategories([...categories, cat]);
       setCategoryId(cat._id);
       setNewCatName('');
+      setError('');
     } catch (e: any) {
-      Alert.alert('Ошибка', e.message);
+      setError(e.message);
     }
   };
 
   const switchType = (t: 'expense' | 'income') => {
+    if (t === type) return;
+    if (receipt) {
+      setReceipt(null);
+      setAmount('');
+      setNote('');
+      setNewCatName('');
+      setDate('');
+    }
+    setError('');
     setType(t);
     setCategoryId('');
   };
 
   const save = async () => {
-    const value = Number(amount);
-    if (!value || value <= 0) { Alert.alert('Ошибка', 'Введите сумму больше нуля'); return; }
-    if (!accountId) { Alert.alert('Ошибка', 'Выберите счёт'); return; }
-    if (!categoryId) { Alert.alert('Ошибка', 'Выберите категорию'); return; }
+    const value = Number(amount.trim().replace(',', '.'));
+    if (!Number.isFinite(value) || value <= 0) { setError('Введите сумму больше нуля.'); return; }
+    if (!accountId) { setError('Сначала добавьте счёт на вкладке «Счета».'); return; }
+    if (!categoryId) { setError('Выберите категорию или добавьте её кнопкой «+».'); return; }
+    let purchaseDate: string | undefined;
+    if (date.trim()) {
+      const [day, month, year] = date.trim().split('.').map(Number);
+      const local = new Date(year, month - 1, day, 12);
+      if (!/^\d{2}\.\d{2}\.\d{4}$/.test(date.trim()) || local.getFullYear() !== year ||
+          local.getMonth() !== month - 1 || local.getDate() !== day) {
+        setError('Проверьте дату покупки. Формат ДД.ММ.ГГГГ.');
+        return;
+      }
+      purchaseDate = local.toISOString();
+    }
+    setError('');
     setSaving(true);
     try {
-      await createTransaction(token!, { accountId, categoryId, type, amount: value, note: note.trim() || undefined });
+      await createTransaction(token!, { accountId, categoryId, type, amount: value, date: purchaseDate, note: note.trim() || undefined });
       navigation.goBack();
     } catch (e: any) {
-      Alert.alert('Ошибка', e.message);
+      setError(e.message);
     } finally {
       setSaving(false);
     }
@@ -76,7 +115,8 @@ export const AddTransactionScreen = ({ navigation }: any) => {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
+      pointerEvents={scanning || saving ? 'none' : 'auto'}>
       <View style={styles.typeRow}>
         <TouchableOpacity style={[styles.typeBtn, type === 'expense' && { backgroundColor: theme.expense }]} onPress={() => switchType('expense')}>
           <Text style={[styles.typeText, type === 'expense' && styles.typeTextActive]}>Расход</Text>
@@ -86,9 +126,19 @@ export const AddTransactionScreen = ({ navigation }: any) => {
         </TouchableOpacity>
       </View>
 
+      {type === 'expense' && (
+        <ReceiptScanner token={token!} busy={scanning} onBusy={setScanning} onReceipt={fillReceipt} />
+      )}
       <Text style={styles.label}>Сумма</Text>
       <TextInput style={styles.input} placeholder="0" placeholderTextColor={theme.subtext} keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
 
+      {receipt && (
+        <>
+          <Text style={styles.label}>Дата покупки</Text>
+          <TextInput style={styles.input} placeholder="Сегодня" placeholderTextColor={theme.subtext} value={date} onChangeText={setDate} maxLength={10} />
+          <Text style={styles.hint}>ДД.ММ.ГГГГ · Пустое поле означает сегодня</Text>
+        </>
+      )}
       <Text style={styles.label}>Счёт</Text>
       <View style={styles.chips}>
         {accounts.map((a) => (
@@ -106,6 +156,9 @@ export const AddTransactionScreen = ({ navigation }: any) => {
           </TouchableOpacity>
         ))}
       </View>
+      {receipt?.category && !categoryId && newCatName === receipt.category && (
+        <Text style={styles.hint}>Нажмите «+», чтобы добавить предложенную категорию.</Text>
+      )}
       <View style={styles.newCatRow}>
         <TextInput style={[styles.input, styles.newCatInput]} placeholder="Новая категория" placeholderTextColor={theme.subtext} value={newCatName} onChangeText={setNewCatName} />
         <TouchableOpacity style={styles.newCatBtn} onPress={addCategory}>
@@ -114,9 +167,10 @@ export const AddTransactionScreen = ({ navigation }: any) => {
       </View>
 
       <Text style={styles.label}>Примечание</Text>
-      <TextInput style={styles.input} placeholder="Необязательно" placeholderTextColor={theme.subtext} value={note} onChangeText={setNote} />
+      <TextInput style={styles.input} multiline={!!receipt} placeholder="Необязательно" placeholderTextColor={theme.subtext} value={note} onChangeText={setNote} />
 
-      <TouchableOpacity style={styles.saveBtn} onPress={save} disabled={saving}>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      <TouchableOpacity style={styles.saveBtn} onPress={save} disabled={saving || scanning}>
         <Text style={styles.saveBtnText}>{saving ? 'Сохранение...' : 'Сохранить'}</Text>
       </TouchableOpacity>
     </ScrollView>
@@ -131,6 +185,8 @@ const getStyles = (theme: any) => StyleSheet.create({
   typeBtn: { flex: 1, paddingVertical: 12, borderRadius: 12, backgroundColor: theme.card, alignItems: 'center', marginHorizontal: 4 },
   typeText: { color: theme.subtext, fontWeight: '600' },
   typeTextActive: { color: '#FFFFFF' },
+  hint: { fontSize: 13, lineHeight: 18, color: theme.subtext, marginTop: 6, marginBottom: 4 },
+  error: { color: theme.expense, marginTop: 12, fontSize: 15 },
   label: { color: theme.text, fontWeight: '600', marginBottom: 8, marginTop: 8 },
   input: { borderWidth: 1, borderColor: theme.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, color: theme.text, backgroundColor: theme.card, fontSize: 16 },
   chips: { flexDirection: 'row', flexWrap: 'wrap' },
