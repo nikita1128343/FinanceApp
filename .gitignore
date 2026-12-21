@@ -1,5 +1,7 @@
 /.local/
 /backend/dist/
+/backend/.env
+/backend/node_modules/
 /receipt-service/.venv/
 /receipt-service/.models/
 __pycache__/

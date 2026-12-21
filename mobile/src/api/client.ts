@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 
 // В режиме разработки API и Expo запускаются на одном компьютере.
 const host = Platform.OS === 'web' ? window.location.hostname : Constants.expoConfig?.hostUri?.split(':')[0];
-export const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://' + (host || '192.168.0.11') + ':5000';
+export const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://' + (host || '127.0.0.1') + ':5000';
 
 export class ApiError extends Error {
   status: number;
@@ -29,13 +29,24 @@ export const apiRequest = async <T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-
-  const text = await response.text();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    text = await response.text();
+  } catch {
+    const hint = API_URL.startsWith('http://100.') ? 'Проверьте Tailscale на обоих устройствах.' : 'Проверьте подключение к сети.';
+    throw new ApiError(0, `Нет ответа от ${API_URL}. ${hint} Убедитесь, что сервер запущен.`);
+  } finally {
+    clearTimeout(timer);
+  }
   const data = text ? JSON.parse(text) : null;
 
   if (!response.ok) {

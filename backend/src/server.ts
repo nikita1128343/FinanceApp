@@ -31,12 +31,13 @@ app.use('/transactions', transactionRoutes);
 app.use('/receipts', receiptRoutes);
 
 // Запуск
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT || 5000);
+const HOST = process.env.FINANCE_HOST || '0.0.0.0';
 
 const start = async () => {
   await connectDB();
-  app.listen(PORT, () => {
-    console.log(`🚀 Server started on http://localhost:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`🚀 Server started on http://${HOST}:${PORT}`);
   });
 };
 

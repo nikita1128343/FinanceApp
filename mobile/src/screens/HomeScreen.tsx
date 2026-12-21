@@ -4,22 +4,25 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { fetchAccounts, fetchTransactions, Account, Transaction } from '../api/finance';
+import { ApiError } from '../api/client';
 
 export const HomeScreen = ({ navigation }: any) => {
-  const { user, token } = useAuth();
+  const { user, token, logout } = useAuth();
   const { theme } = useTheme();
   const styles = getStyles(theme);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
 
   const load = useCallback(async () => {
     try {
       const [acc, tr] = await Promise.all([fetchAccounts(token!), fetchTransactions(token!)]);
       setAccounts(acc);
       setTransactions(tr);
-    } catch {
-      // ошибка сети — покажем пустые списки
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof ApiError ? error : new ApiError(0, 'Не удалось загрузить данные.'));
     } finally {
       setLoading(false);
     }
@@ -33,6 +36,23 @@ export const HomeScreen = ({ navigation }: any) => {
 
   if (loading) {
     return <View style={styles.center}><ActivityIndicator size="large" color={theme.accent} /></View>;
+  }
+
+  if (loadError) {
+    const expired = loadError.status === 401;
+    return (
+      <View style={[styles.container, styles.center]}>
+        <Text style={styles.sectionTitle}>{expired ? 'Войдите в аккаунт заново' : 'Данные недоступны'}</Text>
+        <Text style={styles.empty}>{loadError.message}</Text>
+        <TouchableOpacity style={styles.retry} onPress={() => {
+          if (expired) { void logout(); return; }
+          setLoading(true);
+          void load();
+        }}>
+          <Text style={styles.addLink}>{expired ? 'Перейти ко входу' : 'Повторить'}</Text>
+        </TouchableOpacity>
+      </View>
+    );
   }
 
   return (
@@ -68,6 +88,7 @@ export const HomeScreen = ({ navigation }: any) => {
 const getStyles = (theme: any) => StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.background, padding: 20 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  retry: { padding: 16 },
   hello: { fontSize: 22, fontWeight: '700', color: theme.text, marginBottom: 12 },
   balanceCard: { backgroundColor: theme.accent, borderRadius: 16, padding: 20, marginBottom: 20 },
   balanceLabel: { color: '#FFFFFF', opacity: 0.85, fontSize: 14 },

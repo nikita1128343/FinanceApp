@@ -3,11 +3,11 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import { AuthRequest } from '../middleware/auth.js';
+import { jwtSecret } from '../config/jwt.js';
 
 // Генерация JWT-токена на 7 дней
 const generateToken = (userId: string): string => {
-  const secret = process.env.JWT_SECRET || 'finance_app_secret_key_2026';
-  return jwt.sign({ id: userId }, secret, { expiresIn: '7d' });
+  return jwt.sign({ id: userId }, jwtSecret(), { expiresIn: '7d' });
 };
 
 // Публичная версия пользователя (без пароля и PIN-хеша)
